@@ -65,6 +65,7 @@ brew "pillow"               # Python imaging
 brew "pipx"                 # Python app installer
 brew "uv"                   # Fast Python package and project manager
 brew "tmux"                 # Terminal multiplexer
+brew "herdr"                # Agent-aware terminal multiplexer
 
 # -----------------------------------------------------------------------------
 # Databases

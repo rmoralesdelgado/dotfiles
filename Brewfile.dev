@@ -30,7 +30,6 @@ brew "tree"                 # Directory tree visualization
 # -----------------------------------------------------------------------------
 # CLI applications
 # -----------------------------------------------------------------------------
-brew "gemini-cli"           # Gemini CLI
 brew "gh"                   # GitHub CLI
 brew "just"                 # Command runner (modern make alternative)
 brew "tldr"                 # Simplified man pages
