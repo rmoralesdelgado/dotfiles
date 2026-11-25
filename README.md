@@ -7,25 +7,45 @@ Personal development environment managed with [GNU Stow](https://www.gnu.org/sof
 ```bash
 git clone https://github.com/YOUR_USERNAME/dotfiles.git ~/dotfiles
 cd ~/dotfiles
-./install.sh          # Minimal: stow only
-./install.sh --dev    # Devcontainer/VM: core CLI tools
+./install.sh          # Devcontainer/VM: core CLI tools (same as --dev)
 ./install.sh --full   # New Mac: full restoration
 ./install.sh --list   # Show what each mode installs
 ```
 
 ### Installation Modes
 
-| Mode    | Command              | Use Case                                     |
-|---------|----------------------|----------------------------------------------|
-| Minimal | `./install.sh`       | Just stow, symlink configs                   |
-| Dev     | `./install.sh --dev` | Devcontainer/VM: core CLI tools              |
-| Full    | `./install.sh --full`| New Mac: all tools, apps, fonts, extensions  |
+| Mode | Command                                | Use Case                                    |
+|------|----------------------------------------|---------------------------------------------|
+| Dev  | `./install.sh` or `./install.sh --dev` | Devcontainer/VM: core CLI tools             |
+| Full | `./install.sh --full`                  | New Mac: all tools, apps, fonts, extensions |
 
-**Devcontainer:** Add to `devcontainer.json`:
+**Devcontainer:** Set the dotfiles repository in VS Code's user settings. Dev mode is the default so that VS Code can parse the install script (VS Code fails to parse flags in `dotfiles.installCommand`):
 
 ```json
-{ "postCreateCommand": "git clone https://github.com/YOUR_USERNAME/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh --dev" }
+"dotfiles.repository": "YOUR_USERNAME/dotfiles",
+"dotfiles.targetPath": "~/dotfiles",
+"dotfiles.installCommand": "install.sh"
 ```
+
+Alternatively, add to `devcontainer.json`:
+
+```json
+{ "postCreateCommand": "git clone https://github.com/YOUR_USERNAME/dotfiles.git ~/dotfiles && ~/dotfiles/install.sh" }
+```
+
+### Check and Sync
+
+```bash
+./install.sh --check        # Report drift; installs nothing
+./install.sh --sync         # Update the repo and install missing packages
+./install.sh --sync full    # Same, and record the mode for this machine
+```
+
+Each install records its mode in `~/.local/state/dotfiles/mode`. Machines set up before this existed need the mode specified once with `--sync`. Running `--full` can upgrade a dev machine. Any other mode change, including one through `--sync`, stops with an error; `--check MODE` can still compare against any mode. `--check` fetches from the remote and exits non-zero when it finds drift or cannot verify the repo. `--sync` stops if tracked files have uncommitted changes, and neither upgrades outdated Brewfile entries nor removes extra packages. Neither command runs Stow.
+
+### Choosing an Installation Method
+
+Homebrew owns every tool in the Brewfiles. Use a vendor installer only after Homebrew has caused a real problem that upgrading or switching to a faster channel (such as an `@latest` cask) does not fix.
 
 ## Structure
 
