@@ -4,12 +4,15 @@
 # Installs dependencies and stows dotfiles packages
 #
 # Usage:
-#   ./install.sh          # Minimal: install stow, stow packages
+#   ./install.sh          # Same as --dev (devcontainer tools may not be able to pass flags)
 #   ./install.sh --dev    # Dev environment: core CLI tools via Brewfile.dev
 #   ./install.sh --full   # Full Mac restore: all tools, apps, fonts via Brewfile
+#   ./install.sh --check  # Report drift from the recorded mode (installs nothing)
+#   ./install.sh --sync   # Update the repo and install missing packages
 #   ./install.sh --unstow # Remove all symlinks
 #
 
+# Exit when a command fails (except when in a condition (if/elif), negated with !, or on the left of || or &&)
 set -e
 
 DOTFILES_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -23,6 +26,9 @@ cd "$DOTFILES_DIR"
 BREWFILE_DEV="$DOTFILES_DIR/Brewfile.dev"   # Core CLI tools for dev environments
 BREWFILE_FULL="$DOTFILES_DIR/Brewfile"      # Full Mac restoration
 
+# Mode used on this machine; kept outside the repo
+MODE_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/dotfiles/mode"
+
 # =============================================================================
 # Output Helpers
 # =============================================================================
@@ -34,12 +40,14 @@ NC='\033[0m' # No Color
 
 info() { echo -e "${GREEN}[INFO]${NC} $1"; }
 warn() { echo -e "${YELLOW}[WARN]${NC} $1"; }
-error() { echo -e "${RED}[ERROR]${NC} $1"; exit 1; }
+# Errors go to stderr so that they reach the screen even when called inside $(...), which captures only stdout.
+error() { echo -e "${RED}[ERROR]${NC} $1" >&2; exit 1; }
 
 # =============================================================================
 # Platform Detection
 # =============================================================================
 
+# Return the platform via stdout
 detect_platform() {
     case "$OSTYPE" in
         darwin*)  echo "macos" ;;
@@ -51,7 +59,45 @@ detect_platform() {
 PLATFORM=$(detect_platform)
 
 # =============================================================================
-# Package Manager Functions
+# Mode
+# =============================================================================
+
+# Return the validated mode via stdout (to be captured by $(...)). The argument takes precedence over the recorded mode in MODE_FILE
+resolve_mode() {
+    local mode="${1:-}"
+    # Use the recorded mode only when no argument was passed
+    if [[ -z "$mode" && -f "$MODE_FILE" ]]; then
+        mode="$(cat "$MODE_FILE")"
+    fi
+    case "$mode" in
+        # This is not screen output: the caller's $(...) captures it
+        dev|full) echo "$mode" ;;
+        "") error "No mode recorded for this machine. Specify one: $0 --check|--sync dev|full" ;;
+        *)  error "Invalid mode: $mode (expected dev or full)" ;;
+    esac
+}
+
+# Stop if a different mode is already recorded for this machine. With "allow-upgrade", moving up (dev -> full) is accepted
+guard_mode() {
+    local recorded
+    # With no recorded mode there is nothing to compare, so leave early. The status must be 0: the callers run this as a plain command, so set -e would exit on anything else
+    [[ -f "$MODE_FILE" ]] || return 0
+    recorded="$(cat "$MODE_FILE")"
+    [[ "$recorded" == "$1" ]] && return 0
+    [[ "${2:-}" == "allow-upgrade" && "$recorded:$1" == "dev:full" ]] && return 0
+    error "This machine is recorded as '$recorded'; got '$1'.\n\
+  To change its mode, delete the record and re-run:\n\
+  rm \"$MODE_FILE\""
+}
+
+# Remember which mode this machine uses
+record_mode() {
+    mkdir -p "$(dirname "$MODE_FILE")"
+    echo "$1" > "$MODE_FILE"
+}
+
+# =============================================================================
+# Packages
 # =============================================================================
 
 # Install Homebrew if not present
@@ -61,8 +107,7 @@ ensure_homebrew() {
         return 0
     fi
 
-    # On macOS, the Homebrew installer requires admin rights. Check early to
-    # give a clear error instead of letting the installer fail cryptically.
+    # On macOS, the Homebrew installer requires admin rights. Check early to give a clear error instead of letting the installer fail cryptically
     if [[ "$PLATFORM" == "macos" ]] && ! id -Gn | grep -qw "admin"; then
         error "Homebrew requires your account to be an Administrator.\n\
   The shell installer will fail without admin rights. Instead, install\n\
@@ -91,71 +136,43 @@ ensure_homebrew() {
     info "Homebrew installed successfully"
 }
 
-# Install stow via native package manager (minimal mode)
-install_stow_native() {
-    if command -v stow &>/dev/null; then
-        info "GNU Stow already installed"
-        return 0
-    fi
-
-    info "Installing GNU Stow..."
-    case "$PLATFORM" in
-        macos)
-            if command -v brew &>/dev/null; then
-                brew install stow
-            else
-                error "Homebrew not found. Run with --full to install Homebrew, or install it manually: https://brew.sh"
-            fi
-            ;;
-        linux)
-            if command -v apt-get &>/dev/null; then
-                sudo apt-get update && sudo apt-get install -y stow
-            elif command -v dnf &>/dev/null; then
-                sudo dnf install -y stow
-            elif command -v pacman &>/dev/null; then
-                sudo pacman -S --noconfirm stow
-            elif command -v apk &>/dev/null; then
-                sudo apk add stow
-            else
-                error "Could not detect package manager. Please install stow manually or run with --full."
-            fi
-            ;;
-        *)
-            error "Unknown platform. Please install stow manually."
-            ;;
-    esac
-}
-
-# =============================================================================
-# Dependency Installation
-# =============================================================================
-
-# Install from a Brewfile
+# Install from a Brewfile; extra arguments are passed to brew bundle install
 install_from_brewfile() {
     local brewfile="$1"
-    local name="$2"
+    # Keep only the filename: remove everything up to the last slash
+    local name="${brewfile##*/}"
+    # Drop the path from the arguments, leaving only the extra ones in "$@"
+    shift
 
     if [[ ! -f "$brewfile" ]]; then
         error "Brewfile not found: $brewfile"
     fi
 
     info "Installing packages from $name..."
-    brew bundle install --file="$brewfile"
+    # "$@" passes each remaining argument separately; "$*" would join them into a single one
+    brew bundle install --file="$brewfile" "$@"
     info "Packages from $name installed successfully"
 }
 
+# Report missing packages. The status is 0 if none are missing and non-zero otherwise
+check_packages() {
+    local brewfile
+    case "$1" in
+        dev)  brewfile="$BREWFILE_DEV" ;;
+        full) brewfile="$BREWFILE_FULL" ;;
+    esac
 
-# Create required directories
-create_directories() {
-    info "Creating required directories..."
-    # Source zshenv to get canonical directory paths (single source of truth)
-    # shellcheck source=zsh/.zshenv
-    source "$DOTFILES_DIR/zsh/.zshenv"
-    mkdir -p "$LOCAL_BIN_DIR"
-    mkdir -p "$ZINIT_DIR"
-    mkdir -p "$LOCAL_COMPS_DIR"
-    mkdir -p "$CONFIG_DIR"
+    if ! command -v brew &>/dev/null; then
+        warn "Missing: Homebrew"
+        return 1
+    fi
+    # As the last command, its status becomes the status of the function
+    HOMEBREW_NO_AUTO_UPDATE=1 brew bundle check --verbose --no-upgrade --file="$brewfile"
 }
+
+# =============================================================================
+# Repository & Directories
+# =============================================================================
 
 # Initialize git submodules (e.g., tpm for tmux)
 init_git_submodules() {
@@ -169,48 +186,79 @@ init_git_submodules() {
     info "Git submodules initialized"
 }
 
-# Backup existing files that would conflict with stow
-# Takes package name as argument (e.g., "zsh")
+# Create required directories
+create_directories() {
+    info "Creating required directories..."
+    # Source zshenv to get canonical directory paths (single source of truth)
+    # shellcheck source=zsh/.zshenv
+    source "$DOTFILES_DIR/zsh/.zshenv"
+    mkdir -p "$LOCAL_BIN_DIR"
+    mkdir -p "$ZINIT_DIR"
+    mkdir -p "$LOCAL_COMPS_DIR"
+    mkdir -p "$CONFIG_DIR"
+}
+
+# =============================================================================
+# Stow
+# =============================================================================
+
+# Stow all packages
+stow_packages() {
+    info "Stowing dotfiles packages..."
+    cd "$DOTFILES_DIR"
+
+    # Stow each package directory
+    stow_package "zsh"
+    stow_package "git"
+
+    # Add more packages here as needed
+    # stow_package "nvim"
+}
+
+# Stow a single package (backup first, then stow). Stow fails if the package doesn't exist
+stow_package() {
+    local pkg="$1"
+
+    backup_existing "$pkg"
+    info "Stowing $pkg..."
+    stow -v --target="$HOME" "$pkg"
+}
+
+# Backup existing files that would conflict with stow (takes package name as argument, e.g., "zsh")
 backup_existing() {
-    local pkg="${1:-zsh}"
+    local pkg="$1"
     local pkg_dir="$DOTFILES_DIR/$pkg"
     local backup_dir="$HOME/.dotfiles_backup_$(date +%Y%m%d_%H%M%S)"
     local needs_backup=false
-    
-    # Check if package directory exists
-    if [[ ! -d "$pkg_dir" ]]; then
-        warn "Package directory '$pkg' not found"
-        return 1
-    fi
-    
-    # Get all files and directories at root level of the package
-    # These mirror the structure that will be symlinked to $HOME
+
+    # Get all files and directories at root level of the package. These mirror the structure that will be symlinked to $HOME
     for item in "$pkg_dir"/.[!.]* "$pkg_dir"/*; do
         # Skip if glob didn't match anything
         [[ -e "$item" ]] || continue
-        
+
         # Get the basename (e.g., ".zshrc" or ".config")
         local basename="${item##*/}"
         local target="$HOME/$basename"
-        
+
         # Check if target exists and is NOT a symlink
         if [[ -e "$target" && ! -L "$target" ]]; then
             needs_backup=true
             break
         fi
     done
-    
+
+    # The variable holds the text "true" or "false", which is run here as a command: true exits with 0 and false with 1.
     if $needs_backup; then
         info "Backing up existing files to $backup_dir"
         mkdir -p "$backup_dir"
-        
+
         # Move each conflicting file/directory to backup
         for item in "$pkg_dir"/.[!.]* "$pkg_dir"/*; do
             [[ -e "$item" ]] || continue
-            
+
             local basename="${item##*/}"
             local target="$HOME/$basename"
-            
+
             # Only backup if it exists and is not a symlink
             if [[ -e "$target" && ! -L "$target" ]]; then
                 info "  Backing up: $basename"
@@ -220,48 +268,23 @@ backup_existing() {
     fi
 }
 
-# Stow a single package (backup first, then stow)
-stow_package() {
-    local pkg="$1"
-    
-    if [[ -d "$DOTFILES_DIR/$pkg" ]]; then
-        backup_existing "$pkg"
-        info "Stowing $pkg..."
-        stow -v --target="$HOME" "$pkg"
-    else
-        warn "Package '$pkg' not found, skipping"
-    fi
-}
-
-# Stow all packages
-stow_packages() {
-    info "Stowing dotfiles packages..."
-    cd "$DOTFILES_DIR"
-    
-    # Stow each package directory
-    stow_package "zsh"
-    stow_package "git"
-    
-    # Add more packages here as needed
-    # stow_package "nvim"
-}
-
 # =============================================================================
-# Main Functions
+# Commands
 # =============================================================================
 
 main() {
-    local mode="${1:-minimal}"
+    local mode="$1"
     local label
 
     case "$mode" in
-        minimal) label="Minimal" ;;
-        dev)     label="Dev" ;;
-        full)    label="Full Mac Setup" ;;
+        dev)  label="Dev" ;;
+        full) label="Full Mac Setup" ;;
     esac
 
-    _completed=false
-    trap '[[ "$_completed" == false ]] && warn "Installation did not complete — some steps (e.g. stow) may not have run. Check the output above."' EXIT
+    guard_mode "$mode" allow-upgrade
+
+    # EXIT runs the warning whenever the script ends, unless the trap is cancelled first
+    trap 'warn "Installation did not complete — some steps (e.g. stow) may not have run. Check the output above."' EXIT
 
     echo ""
     echo "=================================="
@@ -272,20 +295,10 @@ main() {
     echo ""
 
     case "$mode" in
-        minimal)
-            info "Minimal mode: installing stow only..."
-            install_stow_native
-            if ! command -v eza &>/dev/null; then
-                warn "eza not found - ls aliases will not work. Run with --dev or --full to install."
-            fi
-            if ! command -v git &>/dev/null; then
-                warn "git not found - Zinit will not work. Please install git."
-            fi
-            ;;
         dev)
             info "Installing dev environment dependencies..."
             ensure_homebrew
-            install_from_brewfile "$BREWFILE_DEV" "Brewfile.dev"
+            install_from_brewfile "$BREWFILE_DEV"
             ;;
         full)
             info "Installing full Mac environment..."
@@ -293,22 +306,88 @@ main() {
                 warn "Full installation is intended for macOS. Some packages may not install on Linux."
             fi
             ensure_homebrew
-            install_from_brewfile "$BREWFILE_FULL" "Brewfile"
+            install_from_brewfile "$BREWFILE_FULL"
             ;;
     esac
 
     create_directories
     init_git_submodules
     stow_packages
+    record_mode "$mode"
 
-    _completed=true
+    # The work is done, so cancel the warning
+    trap - EXIT
     echo ""
     info "$label installation complete!"
     info "Please restart your shell or run: exec zsh"
-    if [[ "$mode" == "minimal" ]]; then
-        info "Run with --dev for dev tools or --full for complete Mac setup."
-    fi
     echo ""
+}
+
+# Report drift without changing the working tree or installing anything
+main_check() {
+    # Variables are declared separately from their assignments, which use $(...). Reason: Keep local separate from mode="$(...)". If on one line (local x="$(cmd)"), local's success (it's a function) would hide a failure inside $(...) from set -e.
+    local mode behind drift=0
+    mode="$(resolve_mode "${1:-}")"
+    info "Checking against mode: $mode"
+
+    # if-statement runs a command and takes the branch when its status is 0
+    if ! git fetch --quiet; then
+        warn "Could not fetch from the remote; repo status not checked"
+        drift=1
+    # Store the number of commits to pull and test whether counting them worked. The value remains available below because if/elif does not create a scope.
+    elif ! behind="$(git rev-list --count 'HEAD..@{upstream}' 2>/dev/null)"; then
+        warn "Current branch has no upstream; repo status not checked"
+        drift=1
+    elif [[ "$behind" -gt 0 ]]; then
+        warn "Repo is $behind commit(s) behind; packages below are checked against the local version"
+        drift=1
+    else
+        info "Repo has no commits to pull"
+    fi
+
+    # Right side of || runs only if the left side fails. This records the failure (drift) instead of letting set -e exit
+    check_packages "$mode" || drift=1
+
+    if [[ "$drift" -ne 0 ]]; then
+        warn "Check failed. Review the output above; run $0 --sync to update the repo and install missing packages."
+        return 1
+    fi
+    info "Packages are in sync and there is nothing to pull"
+}
+
+# Update the repo, then install missing packages. Runs in two passes: the first pulls and restarts the script, the second installs
+main_sync() {
+    local mode
+    mode="$(resolve_mode "${1:-}")"
+    guard_mode "$mode"
+
+    # First pass only: the variable is empty until the restart below sets it
+    if [[ -z "${DOTFILES_SYNC_PULLED:-}" ]]; then
+        # Stop if tracked files have changes. Untracked files don't block the sync; git pull itself refuses to overwrite them (but not ignored files)
+        if [[ -n "$(git status --porcelain --untracked-files=no)" ]]; then
+            git status --short --untracked-files=no
+            error "Tracked files have uncommitted changes. Commit or stash them first."
+        fi
+        info "Updating repo..."
+        # --ff-only stops if the local and remote histories diverged, instead of merging them
+        git pull --ff-only || error "Could not fast-forward the repo"
+        init_git_submodules
+        # Restart in case the pull changed this script. exec replaces this process but the variable survives because it is passed as an environment variable. This allows to skip the "first pass" section in the second pass
+        DOTFILES_SYNC_PULLED=1 exec "$DOTFILES_DIR/install.sh" --sync "$mode"
+    fi
+
+    info "Syncing mode: $mode"
+    # Status 0 (nothing missing) takes this branch; any other status goes to else
+    if check_packages "$mode"; then
+        info "No missing packages"
+    else
+        case "$mode" in
+            dev)  ensure_homebrew; install_from_brewfile "$BREWFILE_DEV" --no-upgrade ;;
+            full) ensure_homebrew; install_from_brewfile "$BREWFILE_FULL" --no-upgrade ;;
+        esac
+    fi
+    record_mode "$mode"
+    info "Sync complete"
 }
 
 # Unstow all packages
@@ -323,26 +402,6 @@ main_unstow() {
     info "Unstow complete"
 }
 
-# Show help
-show_help() {
-    echo "Dotfiles Bootstrap Script"
-    echo ""
-    echo "Usage: $0 [OPTIONS]"
-    echo ""
-    echo "Options:"
-    echo "  (no args)      Minimal: install stow only, then symlink packages"
-    echo "  --dev          Dev environment: Homebrew + core CLI tools (Brewfile.dev)"
-    echo "  --full         Full Mac restore: all tools, apps, fonts, extensions (Brewfile)"
-    echo "  --list         List packages for each installation mode"
-    echo "  --unstow       Remove all symlinks (unstow all packages)"
-    echo "  --help, -h     Show this help message"
-    echo ""
-    echo "Brewfiles:"
-    echo "  Brewfile.dev   Core CLI tools for devcontainers/VMs"
-    echo "  Brewfile       Complete Mac environment (imports Brewfile.dev)"
-    echo ""
-}
-
 # List packages for each mode
 show_list() {
     echo "Dotfiles Package List"
@@ -350,12 +409,7 @@ show_list() {
     echo "Detected platform: $PLATFORM"
     echo ""
 
-    echo "=== Minimal Mode (default) ==="
-    echo "  Installed via native package manager:"
-    echo "    - stow"
-    echo ""
-
-    echo "=== Dev Mode (--dev) ==="
+    echo "=== Dev Mode (--dev, default) ==="
     echo "  Source: Brewfile.dev"
     echo "  Packages:"
     if [[ -f "$BREWFILE_DEV" ]]; then
@@ -380,6 +434,29 @@ show_list() {
     echo ""
 }
 
+# Show help
+show_help() {
+    echo "Dotfiles Bootstrap Script"
+    echo ""
+    echo "Usage: $0 [OPTIONS]"
+    echo ""
+    echo "Options:"
+    echo "  (no args)      Same as --dev"
+    echo "  --dev          Dev environment: Homebrew + core CLI tools (Brewfile.dev)"
+    echo "  --full         Full Mac restore: all tools, apps, fonts, extensions (Brewfile)"
+    echo "  --list         List packages for each installation mode"
+    echo "  --check [MODE] Report missing packages and repo updates; installs nothing"
+    echo "  --sync [MODE]  Update the repo and install missing packages"
+    echo "                 MODE is dev or full; defaults to the recorded mode"
+    echo "  --unstow       Remove all symlinks (unstow all packages)"
+    echo "  --help, -h     Show this help message"
+    echo ""
+    echo "Brewfiles:"
+    echo "  Brewfile.dev   Core CLI tools for devcontainers/VMs"
+    echo "  Brewfile       Complete Mac environment (imports Brewfile.dev)"
+    echo ""
+}
+
 # =============================================================================
 # CLI Entry Point
 # =============================================================================
@@ -389,6 +466,10 @@ case "${1:-}" in
     --list)    show_list    ;;
     --dev)     main dev     ;;
     --full)    main full    ;;
+    --check)   main_check "${2:-}" ;;
+    --sync)    main_sync "${2:-}"  ;;
     --unstow)  main_unstow  ;;
-    *)         main minimal ;;
+    # Devcontainer tools may not be able to pass flags, so dev is the default.
+    "")        main dev     ;;
+    *)         error "Unknown option: $1 (see $0 --help)" ;;
 esac
