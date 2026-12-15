@@ -170,11 +170,10 @@ The configuration is platform-aware with conditional logic for different environ
 | Feature        | macOS | Linux | Container      |
 |----------------|-------|-------|----------------|
 | Homebrew       | ✅    | ✅    | ✅             |
-| pyenv          | ✅    | ❌    | ❌             |
 | SSH agent init | ✅    | ✅    | ❌ (forwarded) |
 | Casks          | ✅    | ❌    | ❌             |
 
-In containers (devcontainers, Codespaces, Docker), pyenv and SSH agent initialization are skipped — pyenv isn't needed, and SSH is forwarded from the host.
+In containers (devcontainers, Codespaces, Docker), SSH agent initialization is skipped, because SSH is forwarded from the host.
 
 ## Local Overrides
 
@@ -281,6 +280,10 @@ If `--sync` already removed the package, `stow -D <tool>` fails because Stow can
 4. Run `rm -rf <tool>`. The working tree matches the repo again, so `git status` is clean.
 
 ## Changelog
+
+### 2026-12-15
+
+- **Python:** removed pyenv and pyenv-virtualenv, now that uv manages Python versions. This also drops the `CFLAGS`/`LDFLAGS` that `.zshrc` exported for every build, and Poetry from the completions list. pipx stays, as an alternative to `uv tool`.
 
 ### 2026-12-14
 

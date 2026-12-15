@@ -2,6 +2,5 @@
 uv      uv generate-shell-completion zsh
 uvx     uvx --generate-shell-completion zsh
 ruff    ruff generate-shell-completion zsh
-poetry  poetry completions zsh
 snow    _SNOW_COMPLETE=source_zsh snow | sed '/./,$!d'
 orbctl  { echo '#compdef orb orbctl'; orbctl completion zsh | tail -n +2; }

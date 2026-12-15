@@ -6,7 +6,6 @@
 #
 # This restores a complete Mac development environment including:
 # - All dev tools from Brewfile.dev
-# - Python version management (pyenv)
 # - GUI applications (casks)
 # - Fonts
 # - VS Code extensions
@@ -22,12 +21,6 @@ instance_eval(File.read("#{__dir__}/Brewfile.dev")) if File.exist?("#{__dir__}/B
 # -----------------------------------------------------------------------------
 tap "jesseduffield/lazydocker"
 brew "lazydocker"           # Docker TUI
-
-# -----------------------------------------------------------------------------
-# Python version management (macOS only)
-# -----------------------------------------------------------------------------
-brew "pyenv"
-brew "pyenv-virtualenv"
 
 # -----------------------------------------------------------------------------
 # Node version management (macOS only)

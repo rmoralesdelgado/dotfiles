@@ -204,7 +204,6 @@ symbol = ""
 style = "bg:color_bg3"
 version_format = "${raw}"
 format = '[[ ${symbol} (${version} )(\(via $virtualenv\) )](fg:color_fg0 bg:color_bg3)]($style)'
-pyenv_version_name = false
 
 [docker_context]
 disabled = false

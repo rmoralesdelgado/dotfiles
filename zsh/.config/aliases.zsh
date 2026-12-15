@@ -17,13 +17,6 @@ if (( $+commands[python] )); then
 fi
 
 
-# Pyenv
-# Get pure Python versions only
-if (( $+commands[pyenv] )); then
-    alias pyvs="pyenv install --list|grep -E '^\W+\d\.\d+\.\d+$'"
-fi
-
-
 # Eza
 # Replacement for `ls`
 if (( $+commands[eza] )); then
