@@ -1,0 +1,7 @@
+# Completions generated into $LOCAL_COMPS_DIR by update_zsh_completions in .zshrc. One tool per line: the command, then the shell code that prints its zsh completion. Tools that aren't installed are skipped
+uv      uv generate-shell-completion zsh
+uvx     uvx --generate-shell-completion zsh
+ruff    ruff generate-shell-completion zsh
+poetry  poetry completions zsh
+snow    _SNOW_COMPLETE=source_zsh snow | sed '/./,$!d'
+orbctl  { echo '#compdef orb orbctl'; orbctl completion zsh | tail -n +2; }

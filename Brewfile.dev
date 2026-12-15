@@ -32,4 +32,5 @@ brew "tree"                 # Directory tree visualization
 # -----------------------------------------------------------------------------
 brew "gh"                   # GitHub CLI
 brew "just"                 # Command runner (modern make alternative)
-brew "tldr"                 # Simplified man pages
+brew "tmux"                 # Terminal multiplexer
+brew "herdr"                # Agent-aware terminal multiplexer

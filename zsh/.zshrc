@@ -22,6 +22,10 @@ fi
 # Source and load Zinit
 source "${ZINIT_HOME}/zinit.zsh"
 
+# Where zicompinit writes the completion cache. Zinit reads this from its own ZINIT table. compinit doesn't create the folder, so make sure it exists
+ZINIT[ZCOMPDUMP_PATH]="$ZSH_COMPDUMP"
+mkdir -p "${ZSH_COMPDUMP:h}"
+
 # Ensure $ZPFX/bin is in PATH (zinit's binary install location)
 [[ ":$PATH:" != *":$ZPFX/bin:"* ]] && export PATH="$ZPFX/bin:$PATH"
 
@@ -67,30 +71,15 @@ zinit light starship/starship
 
 # Light-load zsh plugins
 # Based on https://zdharma-continuum.github.io/zinit/wiki/Example-Minimal-Setup/
+# zicompinit (compinit) and zicdreplay run in the first plugin's atinit, after every completion is in place. fzf-tab must load after compinit but before plugins that wrap widgets (autosuggestions, syntax highlighting)
 zinit wait'1' lucid light-mode for \
-    atinit"ZINIT_COMPINIT_OPTS='-d ${ZSH_COMPDUMP}'; zicompinit; zicdreplay" \
-        zdharma-continuum/fast-syntax-highlighting \
-    atload"_zsh_autosuggest_start" \
-        zsh-users/zsh-autosuggestions \
-    blockf atpull'zinit creinstall -q .' \
+    atinit"zicompinit; zicdreplay" blockf atpull'zinit creinstall -q .; zinit cclear' \
         zsh-users/zsh-completions \
     has"fzf" \
-        Aloxaf/fzf-tab
-    
-
-# LOAD COMPLETIONS
-# Load local completions as Zinit snippets
-# Note: This only registers snippets. To sync changes from $LOCAL_COMPS_DIR,
-# run update_zsh_completions which calls zinit update --snippets
-_zinit_load_local_completions () {
-    if [[ -d "$LOCAL_COMPS_DIR" ]] && [[ -n "$(ls -A $LOCAL_COMPS_DIR 2>/dev/null)" ]]; then
-        for file in $LOCAL_COMPS_DIR/*(.); do
-            zinit ice as"completion"
-            zinit snippet $file
-        done
-    fi
-}
-_zinit_load_local_completions
+        Aloxaf/fzf-tab \
+    atload"_zsh_autosuggest_start" \
+        zsh-users/zsh-autosuggestions \
+    zdharma-continuum/fast-syntax-highlighting
 
 ## END OF ZINIT
 
@@ -134,8 +123,7 @@ setopt hist_ignore_dups  # Ignore duplicate entries
 setopt hist_find_no_dups  # Ignore duplicate entries
 setopt hist_reduce_blanks  # Remove superfluous blanks
 
-# ZSH hook to prevent non-existent commands from being saved to history
-# This prevents typos like "gti" from cluttering your history
+# ZSH hook to prevent non-existent commands from being saved to history (this prevents typos like "gti" from cluttering your history)
 zshaddhistory() {
     local cmd="${1%%$'\n'}"  # Remove trailing newline
     local first_word="${${(z)cmd}[1]}"  # Extract first word
@@ -293,126 +281,76 @@ fi
 
 #### SHELL & PROMPT
 
-## ADDITIONAL ZSH-COMPLETIONS
-# Some apps installed via brew or pipx require completions to be added manually.
-# This function updates them.
-# TODO: Integrate this function with a general installation process for all apps
+## LOCAL COMPLETIONS
+# Some tools can generate a zsh completion but don't install it where zsh looks. COMPLETIONS_FILE lists them with the command that generates each one. The files are written to LOCAL_COMPS_DIR, which is added to fpath so compinit finds them
+COMPLETIONS_FILE="${CONFIG_DIR}/zsh/completions"
+fpath=("$LOCAL_COMPS_DIR" $fpath)
+zmodload -F zsh/stat b:zstat
 
-# Function to manually update ZSH shell completions
+# Generate the completion of each installed tool in COMPLETIONS_FILE when its binary changed since the last run (or always, with --force). Runs at every shell start
 update_zsh_completions () {
-    # Ensure completions directory exists
-    [[ -d "$LOCAL_COMPS_DIR" ]] || mkdir -p "$LOCAL_COMPS_DIR"
-    
-    local SUCCESSES=()
-    local FAILS=()
-    local NOT_FOUNDS=()
-    
-    printf '%s' "[.zshrc][update_zsh_completions] "
+    local force=0 name generator bin comp_file stamp_file fingerprint tmp
+    local -a mtime updated failed
+    [[ "$1" == "--force" ]] && force=1
+    [[ -f "$COMPLETIONS_FILE" ]] || return 0
+    mkdir -p "$LOCAL_COMPS_DIR/.fingerprints"
 
-    if (( $+commands[ruff] )); then
-        ruff generate-shell-completion zsh > ${LOCAL_COMPS_DIR}/_ruff &&
-        SUCCESSES+='ruff' ||
-        FAILS+=ruff
-    else
-        NOT_FOUNDS+='ruff'
-    fi
+    while read -r name generator; do
+        # Skip blank lines and comments
+        [[ -z "$name" || "$name" == \#* ]] && continue
+        comp_file="$LOCAL_COMPS_DIR/_$name"
+        stamp_file="$LOCAL_COMPS_DIR/.fingerprints/$name"
+        bin="${commands[$name]}"
 
-    if (( $+commands[poetry] )); then
-        poetry completions zsh > ${LOCAL_COMPS_DIR}/_poetry &&
-        SUCCESSES+='poetry' ||
-        FAILS+='poetry'
-    else
-        NOT_FOUNDS+='poetry'
-    fi
+        # Not installed (e.g. a full-only tool in a dev install): remove any leftover completion
+        if [[ -z "$bin" ]]; then
+            rm -f "$comp_file" "$stamp_file"
+            continue
+        fi
 
-    if (( $+commands[snow] )); then
-        snow --show-completion > ${LOCAL_COMPS_DIR}/_snow &&
-        SUCCESSES+='snow' ||
-        FAILS+='snow'
-    else
-        NOT_FOUNDS+='snow'
-    fi
+        # Real path of the binary plus its modification time. Homebrew installs each version in its own folder, so the path changes on upgrade even when the file keeps its build date
+        zstat -A mtime +mtime -- "${bin:A}"
+        fingerprint="${bin:A} ${mtime[1]}"
+        if (( ! force )) && [[ -f "$comp_file" && -f "$stamp_file" && "$(<"$stamp_file")" == "$fingerprint" ]]; then
+            continue
+        fi
 
-    if (( $+commands[orbctl] )); then
-        # Generate completion and prepend #compdef directive for both orb and orbctl
-        { echo '#compdef orb orbctl'; orbctl completion zsh | tail -n +2; } > ${LOCAL_COMPS_DIR}/_orbctl &&
-        SUCCESSES+='orb/orbctl' ||
-        FAILS+='orb/orbctl'
-    else
-        NOT_FOUNDS+='orb/orbctl'
-    fi
+        # Write to a temporary file first, so a failed run doesn't replace a working completion
+        tmp="${comp_file}.tmp"
+        if eval "$generator" > "$tmp" 2>/dev/null && [[ -s "$tmp" ]]; then
+            mv "$tmp" "$comp_file"
+            print -r -- "$fingerprint" > "$stamp_file"
+            updated+=("$name")
+        else
+            rm -f "$tmp"
+            failed+=("$name")
+        fi
+    done < "$COMPLETIONS_FILE"
 
-    if (( $+commands[uv] )); then
-        uv generate-shell-completion zsh > ${LOCAL_COMPS_DIR}/_uv &&
-        SUCCESSES+='uv' ||
-        FAILS+='uv'
-    else
-        NOT_FOUNDS+='uv'
-    fi
-
-    if (( $+commands[uvx] )); then
-        uvx --generate-shell-completion zsh > ${LOCAL_COMPS_DIR}/_uvx &&
-        SUCCESSES+='uvx' ||
-        FAILS+='uvx'
-    else
-        NOT_FOUNDS+='uvx'
-    fi
-    # Add more fns here...
-
-    # Sync updated completions to Zinit's snippet cache
-    zinit update --snippets --quiet
-    
-    # Count and report
-    if (( ${#SUCCESSES} > 0 )); then
-        printf '%s' "Successfully updated completions for $(printf '[%s] ' "${SUCCESSES[@]}")."
-    fi
-    if (( ${#FAILS} > 0 )); then
-        printf '%s' "${RED} Failed to update completions for $(printf '[%s] ' "${FAILS[@]}").${NORMAL}"
-    fi
-    if (( ${#NOT_FOUNDS} > 0 )); then
-        printf '%s' "${RED} $(printf '[%s] ' "${NOT_FOUNDS[@]}")commands not found. Completions not updated.${NORMAL}"
-    fi
-    printf '%s\n' "";
+    # Delete the completion cache so compinit rebuilds it with the new files
+    (( ${#updated} )) && rm -f "$ZSH_COMPDUMP"
+    (( ${#updated} )) && print -r -- "[.zshrc][completions] Updated: ${updated[*]}"
+    (( ${#failed} )) && print -r -- "[.zshrc][completions] Failed to generate: ${failed[*]}"
+    return 0
 }
-#
-# Auto-generate completions on first run if directory is empty
-if [[ -z "$(ls -A $LOCAL_COMPS_DIR 2>/dev/null)" ]]; then
-    update_zsh_completions
-    # Re-register and re-initialize completions in this session so they're
-    # immediately available without requiring a second shell restart.
-    _zinit_load_local_completions
-    zicompinit
-fi
-## END OF ADDITIONAL COMPLETIONS
+
+update_zsh_completions
+## END OF LOCAL COMPLETIONS
+
+
+## EDITOR
+# Use VS Code as the editor (e.g. for git commit messages) when its command exists: on the Mac, or VS Code's shim inside a dev container. Without it, git falls back to vi. Set before local.zsh so that file can override it (order: GIT_EDITOR, code.editor, VISUAL, EDITOR, vi)
+(( $+commands[code] )) && export EDITOR="code --wait"
+
+# To see diffs in VS Code instead of the terminal, git has VS Code built in: git difftool --tool=vscode <commit>..<commit>
+## END OF EDITOR
 
 
 ## LOCAL OVERRIDES
-# Source machine-specific config if it exists (not tracked in git)
+# Shell override. Source machine-specific config if it exists (not tracked in git)
+# NOTE: This section should stay last so that it actually overrides this file
 if [[ -f "${CONFIG_DIR}/local.zsh" ]]; then
     source "${CONFIG_DIR}/local.zsh"
-fi
-
-# Auto-create git local config in containers (uses editor shim to open in host editor)
-if [[ -n "$REMOTE_CONTAINERS" || -n "$CODESPACES" || -f "/.dockerenv" ]]; then
-    if [[ ! -f "${CONFIG_DIR}/git/local.config" ]]; then
-        mkdir -p "${CONFIG_DIR}/git"
-        # Prefer windsurf, fall back to code (VS Code)
-        if (( $+commands[windsurf] )); then
-            _editor="windsurf"
-        else
-            _editor="code"
-        fi
-        cat > "${CONFIG_DIR}/git/local.config" << EOF
-# Container git config - uses ${_editor} shim to open in host editor
-[core]
-    editor = ${_editor} --wait
-[diff]
-    tool = ${_editor}
-[difftool "${_editor}"]
-    cmd = ${_editor} --wait --diff \$LOCAL \$REMOTE
-EOF
-        unset _editor
-    fi
 fi
 ## END OF LOCAL OVERRIDES
 

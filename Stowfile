@@ -1,0 +1,11 @@
+# Stow packages and the mode that needs them: dev packages are stowed in every mode, full ones only with --full
+zsh         dev
+git         dev
+tmux        dev
+herdr       dev
+bat         dev
+eza         dev
+fzf         dev
+ruff        dev
+starship    dev
+alacritty   full

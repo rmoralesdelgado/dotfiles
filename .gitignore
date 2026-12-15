@@ -8,7 +8,3 @@ Thumbs.db
 *~
 .idea/
 .vscode/
-
-# Local overrides (not tracked)
-# These are sourced if they exist but not committed
-zsh/.config/local.zsh
