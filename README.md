@@ -284,6 +284,7 @@ If `--sync` already removed the package, `stow -D <tool>` fails because Stow can
 ### 2026-12-15
 
 - **Python:** removed pyenv and pyenv-virtualenv, now that uv manages Python versions. This also drops the `CFLAGS`/`LDFLAGS` that `.zshrc` exported for every build, and Poetry from the completions list. pipx stays, as an alternative to `uv tool`.
+- **Build tools:** removed the build tools and libraries section of `Brewfile`. Three were dependencies Homebrew installs anyway; the rest were pyenv's build dependencies or leftovers from the Brewfile's first `brew bundle dump`.
 
 ### 2026-12-14
 
