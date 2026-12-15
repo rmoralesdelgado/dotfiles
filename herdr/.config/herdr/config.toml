@@ -1,5 +1,11 @@
 onboarding = false
 
+# Keys: Herdr's defaults are kept on purpose (prefix ctrl+b, so ctrl+a still jumps to the start of the line in zsh)
+
+[ui]
+# Clock at the top right of the tab bar, 24-hour (strftime format)
+tab_bar_right = [{ type = "datetime", format = "%Y-%m-%d %H:%M" }]
+
 [ui.toast]
 delivery = "system"
 
