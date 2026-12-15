@@ -191,8 +191,8 @@ unset -f local_dir_exports
 
 ## ALIASES & SHORTCUTS
 # Source file with consolidated aliases 
-if [[ -f "${CONFIG_DIR}/aliases.zsh" ]]; then
-    source "${CONFIG_DIR}/aliases.zsh"
+if [[ -f "${CONFIG_DIR}/zsh/aliases.zsh" ]]; then
+    source "${CONFIG_DIR}/zsh/aliases.zsh"
 fi
 
 ## END OF ALIASES & SHORTCUTS

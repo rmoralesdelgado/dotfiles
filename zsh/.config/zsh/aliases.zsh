@@ -11,12 +11,6 @@ if (( $+commands[caffeinate] )); then
 fi
 
 
-# Python
-if (( $+commands[python] )); then
-    alias pyv='python -c "import platform, sys; print(f\"Current Python: version {platform.python_version()} at {sys.executable}\")"'
-fi
-
-
 # Eza
 # Replacement for `ls`
 if (( $+commands[eza] )); then
